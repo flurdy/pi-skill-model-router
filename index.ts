@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Type, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext, Skill } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, getAgentDir, isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { loadRouterConfig, queryModelPolicies, type LoadedRouterConfig, type UsageLedgerConfig } from "./config.ts";
@@ -625,7 +626,7 @@ export default function modelTierRouter(pi: ExtensionAPI, options: ModelTierRout
 		if (run?.restoreOwed) await restore(ctx, true);
 		const pending = pendingExplicitRoute;
 		pendingExplicitRoute = undefined;
-		if (pending && event.prompt.startsWith(`<skill name="${pending.skillName}" location="${pending.path}">\n`)) {
+		if (pending && event.messageType === "user" && event.prompt.startsWith(`<skill name="${pending.skillName}" location="${pending.path}">\n`)) {
 			await routeSkill(pending.skillName, pending.path, "explicit-command", ctx);
 		}
 

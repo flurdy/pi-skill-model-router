@@ -1114,6 +1114,7 @@ async function createRouterHarness(
 		const command = commands.find((item) => item.name === `skill:${name}`);
 		assert.ok(command);
 		await emit("before_agent_start", {
+			messageType: "user",
 			prompt: `<skill name="${name}" location="${command.sourceInfo.path}">\nReferences are relative to ${skillDir}.\n\nRun ${name}.\n</skill>`,
 			systemPromptOptions: { skills: [] },
 		});
@@ -1134,6 +1135,7 @@ async function createRouterHarness(
 			const loaded = names.map((name) => skillsByName.get(name));
 			assert.ok(loaded.every((skill) => skill !== undefined));
 			await emit("before_agent_start", {
+				messageType: "user",
 				prompt: "Use a loaded skill when relevant.",
 				systemPromptOptions: { skills: loaded },
 			});
@@ -1913,7 +1915,7 @@ describe("extension lifecycle", () => {
 		await harness.invokeCommand("model-tier", "status");
 		assert.match(harness.notifications.join("\n"), /restoration owed: true/);
 
-		await harness.emit("before_agent_start", { prompt: "Continue unrelated work.", systemPromptOptions: { skills: [] } });
+		await harness.emit("before_agent_start", { messageType: "user", prompt: "Continue unrelated work.", systemPromptOptions: { skills: [] } });
 
 		assert.deepEqual(harness.modelSelectionAttempts, ["provider/standard", "provider/original"]);
 		assert.equal(harness.ctx.model.id, "original");
@@ -1931,7 +1933,7 @@ describe("extension lifecycle", () => {
 		assert.equal(harness.ctx.model.id, "standard");
 		assert.match(harness.notifications.join("\n"), /could not restore provider\/original; will retry before the next run/);
 
-		await harness.emit("before_agent_start", { prompt: "Continue unrelated work.", systemPromptOptions: { skills: [] } });
+		await harness.emit("before_agent_start", { messageType: "user", prompt: "Continue unrelated work.", systemPromptOptions: { skills: [] } });
 
 		assert.deepEqual(harness.modelSelectionAttempts, ["provider/standard", "provider/original", "provider/original"]);
 		assert.equal(harness.ctx.model.id, "original");
@@ -2439,7 +2441,7 @@ describe("extension lifecycle", () => {
 	it("discards stale routes when a later input handler changes the request", async () => {
 		const harness = await createRouterHarness({ review: { tier: "standard", rank: 20 } });
 		await harness.stageSkill("review");
-		await harness.emit("before_agent_start", { prompt: "A later input handler changed the request", systemPromptOptions: { skills: [] } });
+		await harness.emit("before_agent_start", { messageType: "user", prompt: "A later input handler changed the request", systemPromptOptions: { skills: [] } });
 
 		assert.deepEqual(harness.modelSelections, []);
 	});
