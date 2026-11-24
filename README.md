@@ -6,7 +6,7 @@ A provider-neutral [Pi](https://pi.dev) extension that maps skill `model-tier` m
 
 ## Install
 
-Requires Pi **0.80.6+**. Pin an immutable commit or tag:
+Requires Pi **1.5.2 or later in the 1.x series**. If you're still on Pi 0.x, pin the last pre-upgrade revision (`a68b0fb`). Otherwise, pin an immutable commit or tag:
 
 ```bash
 pi install git:github.com/flurdy/pi-skill-model-router@<commit-or-tag>

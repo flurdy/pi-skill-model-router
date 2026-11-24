@@ -104,6 +104,5 @@ To preserve a deliberate model choice, use `/model-tier off` **while idle, befor
 - An observed selection during a turn stops further routing and cancels automatic restoration, even before a first routed skill. Pending consent/switch operations recheck state before applying thinking or claiming a route.
 - Pi has no startup-choice or selection-initiator provenance and emits no event for same-model selections. Other extensions' non-restore selections are treated conservatively as manual; only the router's expected target event is ignored. This is **not an atomic model-selection lock**.
 - Restoration can be deferred or fail; inspect status. Session history does not provide crash recovery: a crash before settlement can leave the routed model selected on resume.
-- On Pi 0.85.0, extension setters change session history, not global defaults. Older supported Pi versions may persist defaults; this is version-specific evidence, not a claim about every Pi release.
 
 See the [direct-turn routing assessment](pi-direct-turn-model-routing-assessment.md) for lifecycle evidence and limitations, and the [metered-consent](model-tier-metered-consent-decision.md) and [weighted-selection](model-tier-weighted-selection-decision.md) decisions for design rationale.
