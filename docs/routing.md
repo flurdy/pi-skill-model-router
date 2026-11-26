@@ -16,6 +16,7 @@ Supported effort values: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `ma
 | Input | Routing boundary | Limitation |
 |---|---|---|
 | Explicit `/skill:name` | After Pi accepts and expands the skill | First explicit route may choose its tier/thinking even from a higher or unknown baseline, subject to spend gates. |
+| Configured alias such as `/next list` | Rewritten to `/skill:next list` before Pi expands it, then routed as an explicit command | Opt-in through global [`skillAliases`](configuration.md#skill-aliases). Only an exact leading `/alias` is rewritten. It is left unchanged when it conflicts with an extension command or prompt template, or when its skill is not loaded. Aliases still expand while `/model-tier off` or while streaming; only the route is skipped. |
 | Model-initiated skill read | Only with `routeImplicitSkillReads` enabled and an exact read-path match to a skill loaded for that turn | Can route even when read only for context; execution intent cannot be inferred. |
 | Plain prompt | No tier selection | The router does not automatically classify arbitrary work. |
 | Skill queued while streaming | Keeps the active route | Pi has no safe message-scoped routing boundary for queued skills. |

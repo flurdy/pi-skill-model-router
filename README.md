@@ -60,6 +60,7 @@ The `policy` command and model-callable `model_policy_evidence` tool return a po
 |---|---|---|
 | Explicit `/skill:name` accepted and expanded by Pi | Can select the requested tier and thinking, even from a higher or unknown baseline; spend gates still apply. | Can upgrade tier or raise requested thinking, never downshift. |
 | Model reads a skill loaded for that turn | Requires `routeImplicitSkillReads`; compares the current exact model's configured ranks. | Same nested no-downshift rule. |
+| Opt-in [skill alias](docs/configuration.md#skill-aliases) such as `/next list` | Rewritten to `/skill:next list`, then routed exactly like the explicit command. | Same as explicit. |
 | Plain prompt | Does not select a tier. | Queued skills while streaming keep the active route; there is no safe per-message routing boundary. |
 
 - **Default `implicitBaselinePolicy: "downshift"` can lower the first implicit route's model rank and thinking.** Set global `"floor"` to prevent that downward route; it does not disable upward routing.

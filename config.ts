@@ -26,6 +26,7 @@ export interface RouterConfig {
 	routeImplicitSkillReads: boolean;
 	implicitBaselinePolicy: ImplicitBaselinePolicy;
 	usageLedger: UsageLedgerConfig;
+	skillAliases: Record<string, string>;
 	tiers: Record<string, TierRoute>;
 	tierSources: Record<string, TierConfigurationSource>;
 	modelPolicies: Record<string, ModelPolicy>;
@@ -59,6 +60,7 @@ const DEFAULT_CONFIG: RouterConfig = {
 	routeImplicitSkillReads: true,
 	implicitBaselinePolicy: "downshift",
 	usageLedger: { enabled: false, retentionDays: 30, maxBytes: 10 * 1024 * 1024 },
+	skillAliases: emptyRecord<string>(),
 	tiers: emptyTiers(),
 	tierSources: emptyRecord<TierConfigurationSource>(),
 	modelPolicies: emptyRecord<ModelPolicy>(),
@@ -228,8 +230,25 @@ interface PartialRouterConfig {
 	routeImplicitSkillReads?: boolean;
 	implicitBaselinePolicy?: ImplicitBaselinePolicy;
 	usageLedger?: UsageLedgerConfig;
+	skillAliases?: Record<string, string>;
 	tiers: Record<string, TierRoute>;
 	modelPolicies?: Record<string, ModelPolicy>;
+}
+
+const COMMAND_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function parseSkillAliases(value: unknown, path: string, warnings: string[]): Record<string, string> {
+	const aliases = emptyRecord<string>();
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		warnings.push(`${path}: skillAliases must be an object`);
+		return aliases;
+	}
+	for (const [alias, skill] of Object.entries(value)) {
+		if (!COMMAND_NAME.test(alias)) warnings.push(`${path}: skillAliases.${alias} is not a plain command name; ignored`);
+		else if (typeof skill !== "string" || !COMMAND_NAME.test(skill)) warnings.push(`${path}: skillAliases.${alias} must name a skill; ignored`);
+		else aliases[alias] = skill;
+	}
+	return aliases;
 }
 
 function parseConfig(value: unknown, path: string, warnings: string[], diagnostics?: PolicyDiagnostics): PartialRouterConfig | undefined {
@@ -263,6 +282,7 @@ function parseConfig(value: unknown, path: string, warnings: string[], diagnosti
 			else parsed.usageLedger = { enabled: ledger.enabled, retentionDays: ledger.retentionDays as number, maxBytes: ledger.maxBytes as number };
 		}
 	}
+	if (input.skillAliases !== undefined) parsed.skillAliases = parseSkillAliases(input.skillAliases, path, warnings);
 	if (input.modelPolicies !== undefined) parsed.modelPolicies = parseModelPolicies(input.modelPolicies, path, warnings, diagnostics);
 	if (input.tiers !== undefined) {
 		if (!input.tiers || typeof input.tiers !== "object" || Array.isArray(input.tiers)) {
@@ -322,6 +342,7 @@ function mergeConfig(base: RouterConfig, override: PartialRouterConfig, source: 
 		routeImplicitSkillReads: override.routeImplicitSkillReads ?? base.routeImplicitSkillReads,
 		implicitBaselinePolicy: override.implicitBaselinePolicy ?? base.implicitBaselinePolicy,
 		usageLedger: override.usageLedger ?? base.usageLedger,
+		skillAliases: override.skillAliases ?? base.skillAliases,
 		tiers: Object.assign(emptyTiers(), base.tiers, override.tiers),
 		tierSources,
 		modelPolicies: override.modelPolicies ?? base.modelPolicies,
@@ -409,6 +430,10 @@ export function loadRouterConfig(options: LoadConfigOptions): LoadedRouterConfig
 				if (parsed.usageLedger) {
 					warnings.push(`${projectPath}: usageLedger is global-only and was ignored`);
 					parsed.usageLedger = undefined;
+				}
+				if (parsed.skillAliases) {
+					warnings.push(`${projectPath}: skillAliases is global-only and was ignored`);
+					parsed.skillAliases = undefined;
 				}
 				if (parsed.modelPolicies) {
 					warnings.push(`${projectPath}: modelPolicies is global-only and was ignored`);

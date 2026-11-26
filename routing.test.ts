@@ -886,6 +886,8 @@ interface RouterHarnessOptions {
 	routeImplicitSkillReads?: boolean;
 	implicitBaselinePolicy?: string;
 	setModelResults?: Record<string, boolean[]>;
+	skillAliases?: unknown;
+	extraCommands?: Array<Record<string, any>>;
 }
 
 interface RouterHarness {
@@ -977,6 +979,7 @@ async function createRouterHarness(
 			};
 		}
 	}
+	commands.push(...(options.extraCommands ?? []));
 	const globalConfigPath = join(agentDir, "model-tier-router.json");
 	const writeGlobalConfig = (modelPolicies = options.modelPolicies ?? {}) => writeFileSync(
 		globalConfigPath,
@@ -984,6 +987,7 @@ async function createRouterHarness(
 			enabled: true,
 			routeImplicitSkillReads: options.routeImplicitSkillReads ?? true,
 			implicitBaselinePolicy: options.implicitBaselinePolicy,
+			...(options.skillAliases === undefined ? {} : { skillAliases: options.skillAliases }),
 			modelPolicies,
 			...(options.legacyRestoreAfterRun === undefined ? {} : { restoreAfterRun: options.legacyRestoreAfterRun }),
 			tiers: globalTiers,
@@ -3007,5 +3011,118 @@ describe("candidate thinking preferences", () => {
 		assert.deepEqual(harness.thinkingSelections, ["minimal", "high"]);
 		await harness.invokeCommand("model-tier", "status");
 		assert.equal(statusLine(harness, "requested thinking: "), "requested thinking: high");
+	});
+});
+
+
+describe("skill aliases", () => {
+	function aliasRoot(config: unknown, project?: unknown) {
+		const root = mkdtempSync(join(tmpdir(), "model-tier-router-aliases-"));
+		const cwd = join(root, "project");
+		mkdirSync(join(cwd, ".pi"), { recursive: true });
+		writeFileSync(join(root, "model-tier-router.json"), JSON.stringify(config));
+		if (project !== undefined) writeFileSync(join(cwd, ".pi", "model-tier-router.json"), JSON.stringify(project));
+		return loadRouterConfig({ agentDir: root, cwd, projectTrusted: true });
+	}
+
+	it("defaults to no aliases and keeps only valid global entries", () => {
+		assert.deepEqual({ ...aliasRoot({}).config.skillAliases }, {});
+		const result = aliasRoot({ skillAliases: { next: "next", ship: "release-manager", "skill:x": "x", Next: "next", bad: "Bad Skill", num: 1 } });
+		assert.deepEqual({ ...result.config.skillAliases }, { next: "next", ship: "release-manager" });
+		assert.equal(result.warnings.filter((warning) => /skillAliases\./.test(warning)).length, 4);
+		for (const invalid of [null, [], "next"]) {
+			const rejected = aliasRoot({ skillAliases: invalid });
+			assert.deepEqual({ ...rejected.config.skillAliases }, {});
+			assert.match(rejected.warnings.join("\n"), /skillAliases must be an object/);
+		}
+	});
+
+	it("ignores project aliases so a project cannot rewrite user commands", () => {
+		const result = aliasRoot({ skillAliases: { next: "next" } }, { skillAliases: { next: "other", go: "other" } });
+		assert.deepEqual({ ...result.config.skillAliases }, { next: "next" });
+		assert.match(result.warnings.join("\n"), /skillAliases is global-only and was ignored/);
+	});
+
+	const nextSkill = { next: { tier: "economy", rank: 10 } };
+	const expanded = (harness: RouterHarness, args: string) => {
+		const path = join(harness.cwd, "..", "skills", "next.md");
+		return `<skill name="next" location="${path}">\nReferences are relative to ${join(harness.cwd, "..", "skills")}.\n\nRun next.\n</skill>\n\n${args}`;
+	};
+
+	it("normalizes a configured alias and routes before the first response, even with the skill in context", async () => {
+		const harness = await createRouterHarness(nextSkill, { skillAliases: { next: "next" } });
+		await harness.loadSkillsForTurn("next");
+		await harness.emit("agent_settled");
+		const [result] = await harness.emit("input", { text: "/next list", source: "interactive" });
+		assert.deepEqual(result, { action: "transform", text: "/skill:next list" });
+		assert.deepEqual(harness.modelSelections, []);
+		await harness.emit("before_agent_start", {
+			messageType: "user", prompt: expanded(harness, "list"), systemPromptOptions: { skills: [] },
+		});
+		assert.deepEqual(harness.modelSelections, ["provider/economy"]);
+		await harness.emit("agent_settled");
+		assert.equal(harness.ctx.model.id, "original");
+	});
+
+	it("preserves arguments exactly", async () => {
+		const harness = await createRouterHarness(nextSkill, { skillAliases: { next: "next" } });
+		for (const [text, rewritten] of [
+			["/next", "/skill:next"],
+			["/next  list --backlog", "/skill:next  list --backlog"],
+			["/next safe\nsecond line", "/skill:next safe\nsecond line"],
+		]) {
+			assert.deepEqual(await harness.emit("input", { text, source: "interactive" }), [{ action: "transform", text: rewritten }]);
+		}
+	});
+
+	it("leaves unrelated, unconfigured, missing and conflicting input untouched", async () => {
+		const harness = await createRouterHarness(nextSkill, {
+			skillAliases: { next: "next", gone: "absent", plain: "next", tool: "next" },
+			extraCommands: [
+				{ name: "plain", source: "prompt", sourceInfo: { path: "/prompts/plain.md", source: "prompt" } },
+				{ name: "tool", source: "extension", sourceInfo: { path: "/extensions/tool.ts", source: "extension" } },
+			],
+		});
+		for (const text of ["next list", "/nextish list", "/next:list", "/other list", "please /next list", "/gone list", "/plain topic", "/tool run"]) {
+			assert.deepEqual(await harness.emit("input", { text, source: "interactive" }), [{ action: "continue" }], text);
+		}
+		assert.deepEqual(await harness.emit("input", { text: "/next list", source: "extension" }), [{ action: "continue" }]);
+		await harness.emit("before_agent_start", { messageType: "user", prompt: "/gone list", systemPromptOptions: { skills: [] } });
+		assert.deepEqual(harness.modelSelectionAttempts, []);
+		const warnings = harness.notifications.join("\n");
+		assert.match(warnings, /alias \/gone.*skill:absent.*not loaded/);
+		assert.match(warnings, /alias \/plain conflicts/);
+		assert.match(warnings, /alias \/tool conflicts/);
+	});
+
+	it("keeps explicit commands, streaming, consent and routing switches unchanged", async () => {
+		const skills = { next: { tier: "economy", rank: 10 }, audit: { tier: "premium", rank: 40, metered: true } };
+		const harness = await createRouterHarness(skills, {
+			skillAliases: { next: "next", audit: "audit" },
+			modelPolicies: { "provider/premium": { metered: true, consent: "ask" } },
+		});
+		assert.deepEqual(await harness.emit("input", { text: "/skill:next list", source: "interactive" }), [{ action: "continue" }]);
+		await harness.emit("before_agent_start", { messageType: "user", prompt: expanded(harness, "list"), systemPromptOptions: { skills: [] } });
+		assert.deepEqual(harness.modelSelections, ["provider/economy"]);
+
+		assert.deepEqual(await harness.emit("input", { text: "/audit", source: "interactive", streamingBehavior: "followUp" }),
+			[{ action: "transform", text: "/skill:audit" }]);
+		assert.match(harness.notifications.join("\n"), /skipped routing queued \/skill:audit/);
+		assert.deepEqual(harness.modelSelections, ["provider/economy"]);
+		await harness.emit("agent_settled");
+		assert.equal(harness.ctx.model.id, "original");
+
+		await harness.emit("input", { text: "/audit", source: "interactive" });
+		await harness.startSkill("audit");
+		assert.equal(harness.confirmations.length, 1);
+		assert.equal(harness.ctx.model.id, "premium");
+		await harness.emit("agent_settled");
+
+		await harness.invokeCommand("model-tier", "off");
+		assert.deepEqual(await harness.emit("input", { text: "/next list", source: "interactive" }), [{ action: "transform", text: "/skill:next list" }]);
+		await harness.emit("before_agent_start", { messageType: "user", prompt: expanded(harness, "list"), systemPromptOptions: { skills: [] } });
+		assert.deepEqual(harness.modelSelections, ["provider/economy", "provider/original", "provider/premium", "provider/original"]);
+		await harness.invokeCommand("model-tier", "status");
+		assert.match(harness.notifications.at(-1)!, /skill aliases: \/audit -> audit, \/next -> next/);
 	});
 });

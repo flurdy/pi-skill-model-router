@@ -598,26 +598,47 @@ export default function modelTierRouter(pi: ExtensionAPI, options: ModelTierRout
 		updateStatus(ctx);
 	});
 
+	type SlashCommand = ReturnType<ExtensionAPI["getCommands"]>[number];
+	const commandName = (item: SlashCommand) => (item as SlashCommand & { invocationName?: string }).invocationName ?? item.name;
+	const commandSource = (item: SlashCommand) => (item as SlashCommand & { source?: string }).source ?? item.sourceInfo.source;
+
+	/** Rewrites an exact configured `/alias` to Pi's native `/skill:name`, keeping the rest of the input verbatim. */
+	function expandSkillAlias(text: string, commands: SlashCommand[], ctx: ExtensionContext): string | undefined {
+		const match = text.match(/^\/([a-z0-9-]+)(?=\s|$)/);
+		const alias = match?.[1];
+		const skillName = alias === undefined ? undefined : loaded?.config.skillAliases[alias];
+		if (!match || !skillName) return undefined;
+		if (commands.some((item) => commandName(item) === alias)) {
+			warnOnce(ctx, `alias-conflict:${alias}`, `skill alias /${alias} conflicts with an existing command or prompt template; left it unchanged`);
+			return undefined;
+		}
+		if (!commands.some((item) => commandName(item) === `skill:${skillName}` && commandSource(item) === "skill")) {
+			warnOnce(ctx, `alias-missing:${alias}`, `skill alias /${alias} targets /skill:${skillName}, which is not loaded; left it unchanged`);
+			return undefined;
+		}
+		return `/skill:${skillName}${text.slice(match[0].length)}`;
+	}
+
 	pi.on("input", (event, ctx) => {
-		if (event.source === "extension" || !isEnabled()) return { action: "continue" };
-		const match = event.text.match(/^\/(skill:[^\s]+)(?:\s|$)/);
-		if (!match) return { action: "continue" };
+		if (event.source === "extension") return { action: "continue" };
+		const commands = pi.getCommands();
+		const aliased = expandSkillAlias(event.text, commands, ctx);
+		const result = aliased === undefined ? { action: "continue" as const } : { action: "transform" as const, text: aliased };
+		if (!isEnabled()) return result;
+		const match = (aliased ?? event.text).match(/^\/(skill:[^\s]+)(?:\s|$)/);
+		if (!match) return result;
 		const invocation = match[1];
-		const command = pi.getCommands().find((item) => {
-			const name = (item as typeof item & { invocationName?: string }).invocationName ?? item.name;
-			const source = (item as typeof item & { source?: string }).source ?? item.sourceInfo.source;
-			return name === invocation && source === "skill";
-		});
-		if (!command) return { action: "continue" };
+		const command = commands.find((item) => commandName(item) === invocation && commandSource(item) === "skill");
+		if (!command) return result;
 		if (event.streamingBehavior) {
 			warnOnce(ctx, `streaming:${invocation}`, `skipped routing queued /${invocation}; retained ${modelId(ctx.model)}`);
-			return { action: "continue" };
+			return result;
 		}
 		pendingExplicitRoute = {
 			skillName: invocation.slice("skill:".length),
 			path: command.sourceInfo.path,
 		};
-		return { action: "continue" };
+		return result;
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
@@ -773,6 +794,7 @@ export default function modelTierRouter(pi: ExtensionAPI, options: ModelTierRout
 				`manual model override: ${manualModelOverride}`,
 				`config: ${loaded?.loadedPaths.join(", ") || "defaults"}`,
 				`config warnings: ${loaded?.warnings.join("; ") || "(none)"}`,
+				`skill aliases: ${Object.entries(loaded?.config.skillAliases ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([alias, skill]) => `/${alias} -> ${skill}`).join(", ") || "(none)"}`,
 				`disabled models: ${describeDisabledModels(evaluateDisabledModels(homeDir, ctx.cwd))}`,
 				`last route decision: ${latestRouteDecision ? JSON.stringify(latestRouteDecision) : "(none)"}`,
 				`warnings: ${unavailableWarnings.join("; ") || "(none)"}`,
