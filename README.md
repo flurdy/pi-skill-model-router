@@ -85,6 +85,10 @@ fnm exec --using=.nvmrc npm run verify:git-install
 
 With `nvm`, run `nvm install && nvm use` before the npm commands. Checks cover tests, typechecking, and the exact package allowlist. Pi loads `index.ts` directly; no build is needed.
 
+For attended bulk installs, the workspace supplies its reviewed Python link planner via
+`WORKSPACE_LINK_PLANNER`. Only that mode uses `make apply-plan` and
+`make apply EXPECT_PLAN_SHA256=<digest>`; it refuses collisions and leaves matching links intact.
+
 For a one-off checkout run, use `pi -e ./index.ts`. `make apply` instead links the mutable checkout into `~/.pi/agent/extensions/model-tier-router`; restart Pi after first linking. Once loaded, Pi `/reload` can pick up later source/configuration changes. Immutable Git installation remains the reproducible deployment path.
 
 ## Related tools and design notes
